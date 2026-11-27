@@ -13,6 +13,8 @@ class EnvPMSM(gym.Env):
         self.lambda_PM = sys_params["lambda_PM"]    # Flux-linkage due to permanent magnets [Wb]
         self.we     = sys_params["we"]              # Nominal speed [rad/s]
         self.vdc    = sys_params["vdc"]             # DC bus voltage [V]
+        self.p      = sys_params["p"]               # Pole pairs of the PMSM [-]
+        self.alpha  = sys_params["alpha"]           # Adding alpha to scale R_MTPA
         
         # Maximum amount of simulation steps
         self.max_steps = sys_params["sim_steps"]
@@ -20,16 +22,19 @@ class EnvPMSM(gym.Env):
         # Maximum voltage [V]
         self.vdq_max = self.vdc/2
 
-        # Maximum current [A]
+        # Maximum current [A] and Torque [Nm]
         self.i_max  = sys_params["i_max"]
+        self.T_max  = sys_params["T_max"]
 
         # Reference values
         self.id_ref = sys_params["id_ref"]
         self.iq_ref = sys_params["iq_ref"]
+        self.T_ref  = sys_params["T_ref"]
 
         # Initial values
         self.id0 = 0
         self.iq0 = 0
+        self.T0 = 0
 
         # Measurement noise
         self.meas_noise = meas_noise
@@ -52,12 +57,14 @@ class EnvPMSM(gym.Env):
         # Observations
         self.min_id,     self.max_id     = [-1.0, 1.0]
         self.min_iq,     self.max_iq     = [-1.0, 1.0]
+        self.min_T,      self.max_T      = [-1.0, 1.0]
+        self.min_T_ref,  self.max_T_ref  = [-1.0, 1.0]
 
         self.low_observations = np.array(
-            [self.min_id, self.min_iq], dtype=np.float32
+            [self.min_id, self.min_iq, self.min_T, self.min_T_ref], dtype=np.float32
         )
         self.high_observations = np.array(
-            [self.max_id, self.max_iq], dtype=np.float32
+            [self.max_id, self.max_iq, self.max_T, self.max_T_ref], dtype=np.float32
         )
 
         # Render mode
@@ -86,33 +93,44 @@ class EnvPMSM(gym.Env):
 
         # s(t+1) = ad * s(t) + bd * a(t) + w
         id_next, iq_next = self.ad @ s_t + self.bd @ a_t + self.wd
+
         # Rescale the current states to limit it within the boundaries if needed
         norm_idq_next = np.sqrt(np.power(id_next, 2) + np.power(iq_next, 2))
         factor_idq = self.i_max / norm_idq_next
         factor_idq = factor_idq if factor_idq < 1 else 1
         id_next, iq_next = factor_idq * np.array([id_next, iq_next])
+        T_next = 1.5 * self.p * (self.lambda_PM * iq_next + (self.ld - self.lq) * id_next * iq_next)
 
         # Normalize observation
         id_next_norm = id_next / self.i_max
         iq_next_norm = iq_next / self.i_max
-        # Observation: [id, iq]
-        obs = np.array([id_next_norm + e, iq_next_norm + e], dtype=np.float32)
+        T_next_norm = T_next / self.T_max
+        T_ref_norm = self.T_ref / self.T_max
+        # Observation: [id, iq, T_next, T_ref]
+        obs = np.array([id_next_norm + e, iq_next_norm + e, T_next_norm, T_ref_norm], dtype=np.float32)
 
         terminated = True if self.steps == self.max_steps - 1 else False
 
         # Reward function
         id_norm = (self.id + e) / self.i_max
         iq_norm = (self.iq + e)/ self.i_max
+        T_norm = (self.T + e)/self.T_max
+
         id_ref_norm = self.id_ref / self.i_max
         iq_ref_norm = self.iq_ref / self.i_max
+        T_ref_norm = self.T_ref/self.T_max
+
         e_id = np.abs(id_norm - id_ref_norm)
         e_iq = np.abs(iq_norm - iq_ref_norm)
-
-        reward = -(e_id + e_iq)
+        e_T  = np.abs(T_norm - T_ref_norm)
+        
+        # reward = -(e_id + e_iq)                # Current tracking
+        reward = -(e_T + self.alpha * np.sqrt(id_norm**2 + iq_norm**2))        #Torque tracking
 
         # Update states
         self.id = id_next
         self.iq = iq_next
+        self.T = T_next
         
         # Increase simulations steps
         self.steps += 1
@@ -127,12 +145,15 @@ class EnvPMSM(gym.Env):
         # [id,iq]
         id_norm = self.id0
         iq_norm = self.iq0
+        T_norm = self.T0
 
         # Store idq
         self.id = self.i_max * id_norm
         self.iq = self.i_max * iq_norm
+        self.T  = self.T_max * T_norm
+        T_ref_norm = self.T_ref / self.T_max
 
-        obs = np.array([id_norm, iq_norm], dtype=np.float32)
+        obs = np.array([id_norm, iq_norm, T_norm, T_ref_norm], dtype=np.float32)
 
         return obs, {}
     
