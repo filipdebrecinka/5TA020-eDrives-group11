@@ -14,10 +14,7 @@ class EnvPMSM(gym.Env):
         self.we     = sys_params["we"]              # Nominal speed [rad/s]
         self.vdc    = sys_params["vdc"]             # DC bus voltage [V]
         self.p      = sys_params["p"]               # Pole pairs of the PMSM [-]
-<<<<<<< HEAD
-=======
         self.alpha  = sys_params["alpha"]           # Adding alpha to scale R_MTPA
->>>>>>> origin/filip
         
         # Maximum amount of simulation steps
         self.max_steps = sys_params["sim_steps"]
@@ -126,15 +123,9 @@ class EnvPMSM(gym.Env):
         e_id = np.abs(id_norm - id_ref_norm)
         e_iq = np.abs(iq_norm - iq_ref_norm)
         e_T  = np.abs(T_norm - T_ref_norm)
-<<<<<<< HEAD
-
-        # reward = -(e_id + e_iq)                # Current tracking
-        reward = -e_T                           #Torque tracking
-=======
         
         # reward = -(e_id + e_iq)                # Current tracking
         reward = -(e_T + self.alpha * np.sqrt(id_norm**2 + iq_norm**2))        #Torque tracking
->>>>>>> origin/filip
 
         # Update states
         self.id = id_next
