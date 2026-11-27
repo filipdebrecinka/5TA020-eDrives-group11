@@ -2,6 +2,7 @@ import os
 import time
 import numpy as np
 import pandas as pd
+import gymnasium as gym
 import matplotlib.pyplot as plt
 from stable_baselines3 import DDPG
 from stable_baselines3.common.noise import NormalActionNoise
@@ -11,17 +12,39 @@ from environment import EnvPMSM
 
 # PMSM System Parameters (check Session_1.ipynb and adjust if your motor values differ)
 SYS_PARAMS = {
-    "dt": 1 / 10e3,             # Simulation step time [s]
-    "r": 29.0808e-3,            # Phase Stator Resistance [Ohm]
-    "ld": 0.91e-3,              # D-axis Inductance [H]
-    "lq": 1.17e-3,              # Q-axis Inductance [H] (IPMSM: lq > ld)
-    "lambda_PM": 0.172312604,   # Flux-linkage due to permanent magnets [Wb]
-    "we": 50 * 2 * np.pi,       # Electrical speed [rad/s]
-    "vdc": 1200,                # DC bus voltage [V]
-    "sim_steps": 200,           # Simulation steps per episode (20 ms)
-    "i_max": 200,               # Maximum current [A]
-    "p": 3,                     # Number of pole pairs
+    "dt": 1 / 10e3,
+    "r": 29.0808e-3,
+    "ld": 0.91e-3,
+    "lq": 1.17e-3,
+    "lambda_PM": 0.172312604,
+    "we": 50 * 2 * np.pi,
+    "vdc": 1200,
+    "sim_steps": 200,
+    "i_max": 200,
+    "p": 3,
+    "alpha": 0.05,
+    "T_max": 160.0,   # Match your lecture value if specified
+    "id_ref": 0.0,
+    "iq_ref": 0.0,
+    "T_ref": 0.0,
 }
+
+class RandomResetWrapper(gym.Wrapper):
+    """Randomizes initial currents and torque reference before each reset."""
+    def reset(self, *, seed=None, options=None):
+        env = self.unwrapped
+        r = np.sqrt(np.random.uniform(0.0, 0.75**2))
+        theta = np.random.uniform(0.0, 2 * np.pi)
+        env.id0 = float(r * np.cos(theta))
+        env.iq0 = float(r * np.sin(theta))
+
+        id_phys = env.i_max * env.id0
+        iq_phys = env.i_max * env.iq0
+        T_phys = 1.5 * env.p * (env.lambda_PM * iq_phys + (env.ld - env.lq) * id_phys * iq_phys)
+        env.T0 = float(T_phys / env.T_max)
+        env.T_ref = float(np.random.uniform(-0.65, 0.65) * env.T_max)
+
+        return self.env.reset(seed=seed, options=options)
 
 class EpisodeRewardLogger(BaseCallback):
     """Logs accumulated reward per episode and stops early if clearly levelled off."""
@@ -135,7 +158,15 @@ def evaluate_agent(model, env, test_cases):
     sample_trajectories = []
 
     for idx, case in enumerate(test_cases):
-        obs, _ = env.reset(options=case)
+        env.id0 = case["id0"]
+        env.iq0 = case["iq0"]
+        id_phys = env.i_max * env.id0
+        iq_phys = env.i_max * env.iq0
+        T_phys = 1.5 * env.p * (env.lambda_PM * iq_phys + (env.ld - env.lq) * id_phys * iq_phys)
+        env.T0 = float(T_phys / env.T_max)
+        env.T_ref = case["Te_ref_norm"] * env.T_max
+
+        obs, _ = env.reset()
         te_hist = [obs[2]]
         te_ref_hist = [obs[3]]
         id_hist = [obs[0]]
@@ -236,7 +267,7 @@ if __name__ == "__main__":
 
     # --- PART 3(a): DDPG with [256, 128, 64] ---
     print("\n=== Training Part 3(a): DDPG [256, 128, 64] ===")
-    env_3a = EnvPMSM(SYS_PARAMS, meas_noise=False)
+    env_3a = RandomResetWrapper(EnvPMSM(SYS_PARAMS, meas_noise=False))
     model_3a, rewards_3a, time_3a, stop_3a = train_ddpg_agent(
         env_3a, net_arch=[256, 128, 64], save_path="weights/ddpg_256_128_64", total_episodes=2000, seed=42
     )
@@ -244,7 +275,7 @@ if __name__ == "__main__":
 
     # --- PART 3(c): DDPG with [128] ---
     print("\n=== Training Part 3(c): DDPG [128] ===")
-    env_3c = EnvPMSM(SYS_PARAMS, meas_noise=False)
+    env_3c = RandomResetWrapper(EnvPMSM(SYS_PARAMS, meas_noise=False))
     model_3c, rewards_3c, time_3c, stop_3c = train_ddpg_agent(
         env_3c, net_arch=[128], save_path="weights/ddpg_128", total_episodes=2000, seed=42
     )
