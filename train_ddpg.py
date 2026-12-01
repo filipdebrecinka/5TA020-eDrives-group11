@@ -25,7 +25,7 @@ SYS_PARAMS = {
     "sim_steps": 200,           # Simulation steps per episode (20 ms)
     "i_max": 200,               # Maximum current [A]
     "p": 3,                     # Number of pole pairs
-    "alpha": 0.05,              # MTPA current penalty scaling factor
+    "alpha": 0.15,              # MTPA current penalty scaling factor
     "T_max": 160.0,             # Maximum torque [Nm]
     "id_ref": 0.0,              # Reference d-axis current [A]
     "iq_ref": 0.0,              # Reference q-axis current [A]
